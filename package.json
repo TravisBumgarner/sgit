@@ -1,0 +1,51 @@
+{
+  "name": "sgit",
+  "version": "0.1.0",
+  "description": "A react-ink CLI for driving GitHub stacked PRs: route files to layers, rebuild the stack, remember it next time.",
+  "type": "module",
+  "bin": {
+    "sgit": "dist/cli.js"
+  },
+  "files": [
+    "dist"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "git+ssh://git@github.com/TravisBumgarner/sgit.git"
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "dev": "tsx src/cli.tsx",
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc --noEmit",
+    "lint": "biome lint .",
+    "lint:fix": "biome lint --write .",
+    "format": "biome format --write .",
+    "check": "biome check .",
+    "check:fix": "biome check --write .",
+    "prepare": "husky"
+  },
+  "lint-staged": {
+    "*.{ts,tsx,js,jsx,json}": "biome check --no-errors-on-unmatched"
+  },
+  "dependencies": {
+    "execa": "^9.5.2",
+    "ink": "^6.0.0",
+    "meow": "^13.2.0",
+    "picomatch": "^4.0.2",
+    "react": "^19.0.0",
+    "zod": "^3.24.1"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "^2.3.11",
+    "@types/node": "^22.10.5",
+    "@types/picomatch": "^3.0.1",
+    "@types/react": "^19.0.0",
+    "husky": "^9.1.7",
+    "lint-staged": "^15.3.0",
+    "tsx": "^4.19.2",
+    "typescript": "^5.7.2"
+  }
+}
