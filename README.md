@@ -1,89 +1,107 @@
 # sgit
 
-A react-ink CLI for driving GitHub stacked PRs. Route your changed files across the
-layers of a stack, rebuild the branches, and have it remember the stack next time.
+Route your working-tree changes across the layers of a GitHub stacked PR.
 
-## The model
+`gh stack` already manages stacks well — ordering, cascading rebase, PR creation and
+linking, merges. What it assumes is that you already committed to the right branch.
+sgit is the missing step in front of it: you made a mess in one working tree, and this
+decides which file belongs to which layer and commits each group onto its branch.
 
-A layer's branch is **rebuilt from scratch** on every sync: one commit, on top of the
-layer below it, holding the current content of the files assigned to that layer.
+**sgit does not manage the stack.** It never invents branches, never rebases, never
+force-pushes. Stack membership and order come from `gh stack view --json` on every run,
+so there is exactly one source of truth.
 
-That single decision is what makes the rest work. Moving a file from the backend PR to
-the frontend PR is a config change, not history surgery — reassign it and rebuild. The
-cost is that you don't keep intermediate commits inside a layer, which for a stacked PR
-is usually what you wanted anyway.
+## Requirements
 
-Everything runs inside a scratch git worktree, so your working tree is never checked out
-from under you. Your uncommitted changes stay where they are and are read as the source
-of truth for file content.
+- `gh` 2.90+ with the stack extension: `gh extension install github/gh-stack`
+- Node 22+
 
 ## Install
 
 ```bash
 npm install
 npm run build
-npm link          # gives you `sgit`
+npm link
 ```
 
 ## Use
 
 ```bash
-# once per stack
-sgit init --name eng-1234 --base main \
-  --layers database:eng-1234-db,backend:eng-1234-be,frontend:eng-1234-fe
+# gh owns the stack
+gh stack init eng-1234-db eng-1234-be eng-1234-fe
 
-# the main screen: route files, rebuild
+# make a mess across all three layers, then
 sgit
-
-# what stacks do I have, and where are their PRs
-sgit ls --prs
 ```
 
-### The routing screen
-
 ```
- eng-1234   Three-Insurance/three-agent-portal   base main
+ eng-1234-db   Three-Insurance/three-agent-portal   trunk main   3 layers
+ rerere is off — press R to enable, or you'll re-resolve conflicts every sync
 
- database  eng-1234-db
-   ? backend-api/…/0042_add_search_index.py
+ eng-1234-db
+   ? backend-api/…/migrations/0042_add_search_index.py
 
- backend   eng-1234-be
+ eng-1234-be
    ? backend-api/…/search/global_search.py
+
+ eng-1234-fe  current
+   M frontend-agent-portal/…/ECSearch.ts
 
  unrouted  no rule matched
    M AGENTS.md
 
- ↑↓ file · ←→ layer · r save rule · s save · c rebuild · q quit
+ ↑↓ file · ←→ branch · r rule · s save · d commit · c commit+sync · q quit
 ```
 
-`←→` pins the selected file to another layer. `r` turns that pin into a glob rule stored
-on the layer, so the next file in that directory routes itself.
+`←→` pins the selected file to another branch. `r` turns that pin into a glob rule, so
+the next file in that directory routes itself. `d` commits each group onto its branch;
+`c` does that and then runs `gh stack sync` to cascade the rebase.
 
-## Memory
+`sgit rules --all` shows the rules stored for every stack. For live stack and PR state,
+use `gh stack view` — sgit doesn't duplicate it.
 
-State lives in `~/.config/sgit/stacks/<owner>__<repo>__<name>.json` — one
-file per stack, so two shells on different stacks can't clobber each other. Each record
-holds the base branch, the ordered layers with their branches and glob rules, per-file
-overrides, and PR numbers once they exist.
+## How the commit step works
 
-Stacks are keyed by the `owner/repo` of your origin remote, so a global install keeps
-every repo's stacks separate and `sgit` finds the right one wherever you're standing.
+Bottom to top, one commit per branch holding only that branch's files.
+
+The branch you're standing on is committed in place, path-scoped, so anything you had
+staged for another branch survives. Every other branch is committed from a scratch
+worktree, so your working tree is never checked out from under you.
+
+Then it stops. Committing to a lower branch leaves everything above it behind, and
+reconciling that is a cascading rebase — `gh stack sync` does that properly, including
+switching to `rebase --onto` once a lower PR has merged. Replaying commits is also what
+surfaces an upstream change to the same file as a *conflict* rather than silently
+overwriting it, which is the whole reason not to hand-roll this.
+
+A `sgit-backup-<timestamp>` tag is written before anything is committed.
+
+### About rerere
+
+`git rerere` records a conflict resolution and replays it the next time the same
+conflict appears. That is precisely the situation a stack creates: every sync rebases
+every layer above the one that moved, and without rerere you resolve the same conflict
+once per layer, forever.
+
+`gh stack init` does **not** enable it (checked against v0.0.8, local and global config
+both unset), despite what its docs suggest. sgit shows a warning when it's off and `R`
+turns it on for the repo.
 
 ## Layout
 
 | Path | What's in it |
 |---|---|
 | `src/cli.tsx` | arg parsing, command dispatch |
-| `src/store/` | the persistent stack records |
-| `src/git/repo.ts` | reading repo state and changed files |
-| `src/git/stack.ts` | the rebuild engine and push |
-| `src/routing/match.ts` | file → layer resolution |
-| `src/gh/cli.ts` | `gh` shell-outs for PR state |
+| `src/gh/stack.ts` | reading the stack from `gh stack view --json`, sync, rerere |
+| `src/git/repo.ts` | repo identity, changed files, safety snapshot |
+| `src/git/distribute.ts` | committing each file group onto its branch |
+| `src/routing/match.ts` | file → branch resolution |
+| `src/store/` | routing rules only — never stack membership |
 | `src/ui/` | the ink screens |
 
 ## Not done yet
 
-- `sgit init` is flags-only; no interactive stack builder.
-- Nothing creates or links the PRs — that should shell out to `gh stack`.
-- No resume UI for a rebuild that stops on a conflict.
-- File granularity only. A file whose changes belong to two layers gets assigned whole.
+- The ink screen is typechecked but has not been driven interactively.
+- No resume UI when `gh stack sync` stops on a conflict.
+- File granularity only. A file whose changes belong to two layers is assigned whole.
+- Nothing verifies the post-sync working tree is clean — untested without a live remote.

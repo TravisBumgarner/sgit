@@ -2,13 +2,16 @@ import { homedir } from 'node:os'
 import { join } from 'node:path'
 
 /**
- * Where the CLI keeps its memory. Global install means state cannot live next to
- * the repo you happen to be standing in, so everything lands under XDG config.
+ * Where the CLI keeps its routing rules. A global install can't stash state next
+ * to the repo you happen to be standing in, so it lands under XDG config.
+ *
+ * Stack membership deliberately does not live here — `gh stack` owns that in
+ * `.git/gh-stack`, and one source of truth beats two.
  */
 export const configRoot = (): string =>
   join(process.env.XDG_CONFIG_HOME ?? join(homedir(), '.config'), 'sgit')
 
-export const stacksDir = (): string => join(configRoot(), 'stacks')
+export const routingDir = (): string => join(configRoot(), 'routing')
 
-/** One JSON file per stack, so two shells working different stacks can't clobber each other. */
-export const stackFile = (id: string): string => join(stacksDir(), `${id}.json`)
+/** One file per stack, so two shells on different stacks can't clobber each other. */
+export const routingFile = (id: string): string => join(routingDir(), `${id}.json`)

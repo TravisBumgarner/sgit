@@ -1,49 +1,64 @@
 import { Box, Text, useApp, useInput } from 'ink'
 import type React from 'react'
 import { useCallback, useEffect, useMemo, useState } from 'react'
+import { enableRerere, type GhStack, ghStackSync, rerereEnabled } from '../../gh/stack.js'
+import { distribute } from '../../git/distribute.js'
 import { changedFiles, type FileChange } from '../../git/repo.js'
-import { rebuild } from '../../git/stack.js'
-import { type Assignment, assignAll, suggestRule } from '../../routing/match.js'
-import type { Stack } from '../../store/schema.js'
-import { writeStack } from '../../store/store.js'
+import { type Assignment, addRule, assignAll, suggestRule } from '../../routing/match.js'
+import type { Routing } from '../../store/schema.js'
+import { writeRouting } from '../../store/store.js'
 import { Header } from '../components/Header.js'
 
-type Row = { kind: 'layer'; name: string; branch: string } | { kind: 'file'; item: Assignment }
+type Row = { kind: 'branch'; name: string; note: string } | { kind: 'file'; item: Assignment }
 
-type Props = { stack: Stack; root: string }
+type Props = {
+  repo: string
+  stack: GhStack
+  routing: Routing
+  root: string
+}
 
-export const Route: React.FC<Props> = ({ stack: initial, root }) => {
+export const Route: React.FC<Props> = ({ repo, stack, routing: initial, root }) => {
   const { exit } = useApp()
-  const [stack, setStack] = useState<Stack>(initial)
+  const [routing, setRouting] = useState<Routing>(initial)
   const [files, setFiles] = useState<FileChange[] | null>(null)
   const [cursor, setCursor] = useState(0)
   const [dirty, setDirty] = useState(false)
   const [status, setStatus] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
+  const [rerere, setRerere] = useState<boolean | undefined>(undefined)
 
   useEffect(() => {
-    changedFiles(stack.base, root)
+    changedFiles(stack.trunk, root)
       .then(setFiles)
       .catch((error: Error) => setStatus(error.message))
-  }, [stack.base, root])
+    rerereEnabled(root).then(setRerere)
+  }, [stack.trunk, root])
 
-  const assignments = useMemo(() => assignAll(files ?? [], stack), [files, stack])
+  const assignments = useMemo(() => assignAll(files ?? [], stack, routing), [files, stack, routing])
 
   const rows = useMemo<Row[]>(() => {
     const built: Row[] = []
-    for (const layer of stack.layers) {
-      built.push({ kind: 'layer', name: layer.name, branch: layer.branch })
-      for (const item of assignments.filter((a) => a.layer === layer.name)) {
+    for (const branch of stack.branches) {
+      const note = [
+        branch.isMerged ? 'merged' : null,
+        branch.needsRebase ? 'needs rebase' : null,
+        branch.isCurrent ? 'current' : null,
+      ]
+        .filter(Boolean)
+        .join(' · ')
+      built.push({ kind: 'branch', name: branch.name, note })
+      for (const item of assignments.filter((a) => a.branch === branch.name)) {
         built.push({ kind: 'file', item })
       }
     }
-    const unrouted = assignments.filter((a) => a.layer === null)
+    const unrouted = assignments.filter((a) => a.branch === null)
     if (unrouted.length > 0) {
-      built.push({ kind: 'layer', name: 'unrouted', branch: 'no rule matched' })
+      built.push({ kind: 'branch', name: 'unrouted', note: 'no rule matched' })
       for (const item of unrouted) built.push({ kind: 'file', item })
     }
     return built
-  }, [assignments, stack.layers])
+  }, [assignments, stack.branches])
 
   const fileRows = useMemo(
     () => rows.filter((row): row is Row & { kind: 'file' } => row.kind === 'file'),
@@ -54,59 +69,63 @@ export const Route: React.FC<Props> = ({ stack: initial, root }) => {
   const moveSelected = useCallback(
     (direction: -1 | 1) => {
       if (!selected) return
-      const names = stack.layers.map((layer) => layer.name)
-      const at = selected.layer ? names.indexOf(selected.layer) : -1
+      const names = stack.branches.map((branch) => branch.name)
+      const at = selected.branch ? names.indexOf(selected.branch) : -1
       const next = names[Math.max(0, Math.min(names.length - 1, at + direction))]
-      if (!next || next === selected.layer) return
-      setStack((current) => ({
+      if (!next || next === selected.branch) return
+      setRouting((current) => ({
         ...current,
         overrides: { ...current.overrides, [selected.path]: next },
       }))
       setDirty(true)
       setStatus(`${selected.path} → ${next}`)
     },
-    [selected, stack.layers],
+    [selected, stack.branches],
   )
 
   const saveRule = useCallback(() => {
-    if (!selected?.layer) return
+    if (!selected?.branch) return
     const rule = suggestRule(selected.path)
-    setStack((current) => ({
-      ...current,
-      layers: current.layers.map((layer) =>
-        layer.name === selected.layer && !layer.match.includes(rule)
-          ? { ...layer, match: [...layer.match, rule] }
-          : layer,
-      ),
-    }))
+    setRouting((current) => addRule(current, selected.branch as string, rule))
     setDirty(true)
-    setStatus(`rule ${rule} → ${selected.layer}`)
+    setStatus(`rule ${rule} → ${selected.branch}`)
   }, [selected])
 
   const persist = useCallback(async () => {
-    const saved = await writeStack(stack)
-    setStack(saved)
+    setRouting(await writeRouting(routing))
     setDirty(false)
-    setStatus('saved')
-  }, [stack])
+    setStatus('rules saved')
+  }, [routing])
 
-  const runRebuild = useCallback(async () => {
-    setBusy(true)
-    setStatus('rebuilding…')
-    try {
-      await writeStack(stack)
-      const result = await rebuild(stack, assignments, root)
-      setDirty(false)
-      setStatus(
-        `rebuilt ${result.committed.map((c) => `${c.branch}@${c.sha}`).join(' · ') || 'nothing'}` +
-          (result.snapshot ? ` · backup ${result.snapshot.slice(0, 7)}` : ''),
-      )
-    } catch (error) {
-      setStatus((error as Error).message.split('\n')[0] ?? 'rebuild failed')
-    } finally {
-      setBusy(false)
-    }
-  }, [stack, assignments, root])
+  const runDistribute = useCallback(
+    async (thenSync: boolean) => {
+      setBusy(true)
+      setStatus(thenSync ? 'distributing, then syncing…' : 'distributing…')
+      try {
+        await writeRouting(routing)
+        const result = await distribute(stack, assignments, root, (branch) => `${branch}: sgit`)
+        setDirty(false)
+
+        const summary = result.committed.length
+          ? result.committed.map((c) => `${c.branch}@${c.sha}`).join(' · ')
+          : 'nothing to commit'
+        const backup = result.snapshot ? ` · backup ${result.snapshot.slice(0, 7)}` : ''
+
+        if (!thenSync) {
+          setStatus(`${summary}${backup} — now run \`gh stack sync\``)
+          return
+        }
+
+        await ghStackSync(root)
+        setStatus(`${summary}${backup} · synced`)
+      } catch (error) {
+        setStatus((error as Error).message.split('\n')[0] ?? 'failed')
+      } finally {
+        setBusy(false)
+      }
+    },
+    [routing, stack, assignments, root],
+  )
 
   useInput((input, key) => {
     if (busy) return
@@ -116,8 +135,15 @@ export const Route: React.FC<Props> = ({ stack: initial, root }) => {
     if (key.leftArrow) return moveSelected(-1)
     if (key.rightArrow) return moveSelected(1)
     if (input === 'r') return saveRule()
+    if (input === 'R') {
+      return void enableRerere(root).then(() => {
+        setRerere(true)
+        setStatus('rerere enabled for this repo')
+      })
+    }
     if (input === 's') return void persist()
-    if (input === 'c') return void runRebuild()
+    if (input === 'd') return void runDistribute(false)
+    if (input === 'c') return void runDistribute(true)
   })
 
   if (!files) return <Text dimColor>reading working tree…</Text>
@@ -126,17 +152,17 @@ export const Route: React.FC<Props> = ({ stack: initial, root }) => {
 
   return (
     <Box flexDirection="column">
-      <Header stack={stack} dirty={dirty} />
+      <Header repo={repo} stack={stack} dirty={dirty} rerere={rerere} />
 
-      {rows.length === 0 ? (
-        <Text dimColor>nothing changed against {stack.base}</Text>
+      {fileRows.length === 0 ? (
+        <Text dimColor>nothing changed against {stack.trunk}</Text>
       ) : (
         rows.map((row) => {
-          if (row.kind === 'layer') {
+          if (row.kind === 'branch') {
             return (
-              <Box key={`layer-${row.name}`} marginTop={1} gap={1}>
+              <Box key={`branch-${row.name}`} marginTop={1} gap={1}>
                 <Text bold>{row.name}</Text>
-                <Text dimColor>{row.branch}</Text>
+                {row.note ? <Text dimColor>{row.note}</Text> : null}
               </Box>
             )
           }
@@ -145,7 +171,7 @@ export const Route: React.FC<Props> = ({ stack: initial, root }) => {
           return (
             <Box key={row.item.path} gap={1}>
               <Text>{active ? '›' : ' '}</Text>
-              <Text dimColor>{row.item.status.padEnd(1)}</Text>
+              <Text dimColor>{row.item.status}</Text>
               <Text bold={active} dimColor={!active}>
                 {row.item.path}
               </Text>
@@ -156,9 +182,11 @@ export const Route: React.FC<Props> = ({ stack: initial, root }) => {
       )}
 
       <Box marginTop={1} flexDirection="column">
-        <Text dimColor>{'─'.repeat(52)}</Text>
+        <Text dimColor>{'─'.repeat(58)}</Text>
         {status ? <Text>{status}</Text> : null}
-        <Text dimColor>↑↓ file · ←→ layer · r save rule · s save · c rebuild · q quit</Text>
+        <Text dimColor>
+          ↑↓ file · ←→ branch · r rule · s save · d commit · c commit+sync · q quit
+        </Text>
       </Box>
     </Box>
   )

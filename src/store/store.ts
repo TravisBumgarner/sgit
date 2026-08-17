@@ -1,46 +1,45 @@
 import { mkdir, readdir, readFile, unlink, writeFile } from 'node:fs/promises'
-import { stackFile, stacksDir } from './paths.js'
-import { type Stack, stackSchema } from './schema.js'
+import { routingDir, routingFile } from './paths.js'
+import { type Routing, routingSchema } from './schema.js'
 
 const ensureDir = async (): Promise<void> => {
-  await mkdir(stacksDir(), { recursive: true })
+  await mkdir(routingDir(), { recursive: true })
 }
 
-export const readStack = async (id: string): Promise<Stack | null> => {
+export const readRouting = async (id: string): Promise<Routing | null> => {
   try {
-    const raw = await readFile(stackFile(id), 'utf8')
-    return stackSchema.parse(JSON.parse(raw))
+    return routingSchema.parse(JSON.parse(await readFile(routingFile(id), 'utf8')))
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null
-    throw new Error(`Stack "${id}" is stored but unreadable: ${(error as Error).message}`)
+    throw new Error(`Routing rules "${id}" are stored but unreadable: ${(error as Error).message}`)
   }
 }
 
-export const writeStack = async (stack: Stack): Promise<Stack> => {
+export const writeRouting = async (routing: Routing): Promise<Routing> => {
   await ensureDir()
-  const next: Stack = { ...stack, updatedAt: new Date().toISOString() }
-  await writeFile(stackFile(next.id), `${JSON.stringify(next, null, 2)}\n`, 'utf8')
+  const next: Routing = { ...routing, updatedAt: new Date().toISOString() }
+  await writeFile(routingFile(next.id), `${JSON.stringify(next, null, 2)}\n`, 'utf8')
   return next
 }
 
-export const deleteStack = async (id: string): Promise<void> => {
+export const deleteRouting = async (id: string): Promise<void> => {
   try {
-    await unlink(stackFile(id))
+    await unlink(routingFile(id))
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
   }
 }
 
-/** Every stored stack, newest first. `repo` narrows to the repo you're standing in. */
-export const listStacks = async (repo?: string): Promise<Stack[]> => {
+/** Every stored rule set, newest first. `repo` narrows to the repo you're in. */
+export const listRouting = async (repo?: string): Promise<Routing[]> => {
   await ensureDir()
-  const names = (await readdir(stacksDir())).filter((name) => name.endsWith('.json'))
+  const names = (await readdir(routingDir())).filter((name) => name.endsWith('.json'))
 
-  const stacks: Stack[] = []
+  const found: Routing[] = []
   for (const name of names) {
-    const stack = await readStack(name.replace(/\.json$/, ''))
-    if (stack && (!repo || stack.repo === repo)) stacks.push(stack)
+    const routing = await readRouting(name.replace(/\.json$/, ''))
+    if (routing && (!repo || routing.repo === repo)) found.push(routing)
   }
 
-  return stacks.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+  return found.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
 }
