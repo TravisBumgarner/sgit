@@ -16,6 +16,18 @@ export const currentBranch = async (cwd: string): Promise<string> =>
 export const branchExists = (branch: string, cwd: string): Promise<boolean> =>
   gitOk(['rev-parse', '--verify', '--quiet', `refs/heads/${branch}`], cwd)
 
+/** The repo's default branch, for when no stack exists yet to name a trunk. */
+export const defaultBranch = async (cwd: string): Promise<string> => {
+  try {
+    return (await git(['symbolic-ref', '--short', 'refs/remotes/origin/HEAD'], cwd)).replace(
+      /^origin\//,
+      '',
+    )
+  } catch {
+    return (await branchExists('main', cwd)) ? 'main' : 'master'
+  }
+}
+
 /** `owner/repo` from the origin remote, for both https and ssh remotes. */
 export const repoSlug = async (cwd: string): Promise<string> => {
   const url = await git(['remote', 'get-url', 'origin'], cwd)
@@ -26,8 +38,8 @@ export const repoSlug = async (cwd: string): Promise<string> => {
 
 /**
  * Everything that differs from `base` — committed on this branch *and* sitting
- * uncommitted in the tree. The stack rebuild treats both the same way, because
- * a layer's commit is rebuilt from current file content either way.
+ * uncommitted in the tree. Routing treats both the same way, because a file's
+ * destination doesn't depend on whether you've committed it yet.
  */
 export const changedFiles = async (base: string, cwd: string): Promise<FileChange[]> => {
   const merged = new Map<string, string>()

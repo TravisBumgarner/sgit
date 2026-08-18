@@ -1,11 +1,10 @@
 #!/usr/bin/env node
 import { render } from 'ink'
 import meow from 'meow'
-import { ghAvailable, NoStackError, readGhStack } from './gh/stack.js'
-import { repoRoot, repoSlug } from './git/repo.js'
-import { emptyRouting, routingId } from './store/schema.js'
-import { listRouting, readRouting } from './store/store.js'
-import { Route } from './ui/screens/Route.js'
+import { ghAvailable } from './gh/stack.js'
+import { currentBranch, defaultBranch, repoRoot, repoSlug } from './git/repo.js'
+import { listRouting } from './store/store.js'
+import { App } from './ui/App.js'
 import { Rules } from './ui/screens/Rules.js'
 
 const cli = meow(
@@ -20,14 +19,13 @@ const cli = meow(
     $ sgit [command]
 
   Commands
-    (none)   route this repo's changed files across the current stack
+    (none)   pick a stack or start one, then route your changed files
     rules    show the routing rules stored for every stack
 
   Options for rules
     --all    every repo, not just this one
 
   Examples
-    $ gh stack init eng-1234-db eng-1234-be eng-1234-fe
     $ sgit
     $ sgit rules --all
 `,
@@ -54,16 +52,12 @@ if (cli.input[0] === 'rules') {
     )
   }
 
-  const stack = await readGhStack(root).catch((error: Error) => {
-    if (error instanceof NoStackError) {
-      die('no stack here — create one with `gh stack init <branch>...` then run sgit again')
-    }
-    return die(error.message)
-  })
-
-  const bottom = stack.branches.at(0)?.name ?? die('this stack has no branches')
-  const routing =
-    (await readRouting(routingId(repo, bottom))) ?? emptyRouting(repo, stack.trunk, bottom)
-
-  render(<Route repo={repo} stack={stack} routing={routing} root={root} />)
+  render(
+    <App
+      repo={repo}
+      root={root}
+      trunk={await defaultBranch(root)}
+      currentBranch={await currentBranch(root)}
+    />,
+  )
 }
