@@ -27,11 +27,40 @@ npm link
 ## Use
 
 ```bash
-# gh owns the stack
-gh stack init eng-1234-db eng-1234-be eng-1234-fe
-
-# make a mess across all three layers, then
 sgit
+```
+
+Opens on a home screen: open an existing stack, or build a new one. You never type a
+`gh` command and never type a branch name twice.
+
+Creating a stack: name it once (`eng-1234`), then type each layer bottom-first. There
+is no preset layer set — two layers or nine, named for whatever this change actually
+has. The shape is saved on that stack's own record, so coming back later sgit knows it.
+
+```
+eng-1234
+Type each layer, bottom first. However many this change needs.
+
+└ eng-1234-schema
+├ eng-1234-ingest
+├ eng-1234-scoring
+› eng-1234-dash
+
+enter adds a layer · empty enter creates · backspace edits the last
+```
+
+The stack list and the detail view both show diff stats, right-aligned so the counts
+read as columns:
+
+```
+› eng-7777-schema  5L 14f +4662 -0   0m ago current
+
+whole stack        14f +4662 -0 vs main
+eng-7777-schema     6f +  30 -0 no PR vs main
+eng-7777-ingest     2f + 240 -0 no PR vs eng-7777-schema
+eng-7777-scoring   24f + 960 -0 no PR vs eng-7777-ingest
+eng-7777-api        4f +  32 -0 no PR vs eng-7777-scoring
+eng-7777-dashboard 14f +4662 -0 no PR vs eng-7777-api
 ```
 
 ```

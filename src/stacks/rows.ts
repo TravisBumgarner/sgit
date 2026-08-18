@@ -1,4 +1,5 @@
 import { listGhStacks } from '../gh/stack.js'
+import { type DiffStat, diffStat, EMPTY_STAT } from '../git/diffstat.js'
 import { git } from '../git/exec.js'
 import { routingId } from '../store/schema.js'
 import { readRouting } from '../store/store.js'
@@ -11,6 +12,8 @@ export type StackRow = {
   archived: boolean
   /** Newest commit across the stack's branches, ISO. Null if none resolve. */
   lastActivity: string | null
+  /** Whole-stack diff: trunk to the top branch. */
+  stat: DiffStat
   ruleCount: number
   pinnedCount: number
   isCurrent: boolean
@@ -44,12 +47,14 @@ export const buildRows = async (
     if (!bottom) continue
 
     const routing = await readRouting(routingId(repo, bottom))
+    const top = stack.branches.at(-1)
     rows.push({
       bottom,
       trunk: stack.trunk,
       branches: stack.branches,
       archived: routing?.archived ?? false,
       lastActivity: await newestCommit(stack.branches, root),
+      stat: top ? await diffStat(stack.trunk, top, root) : EMPTY_STAT,
       ruleCount: Object.values(routing?.rules ?? {}).reduce(
         (total, globs) => total + globs.length,
         0,

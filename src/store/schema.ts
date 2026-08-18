@@ -40,9 +40,6 @@ export type Routing = z.infer<typeof routingSchema>
 export const routingId = (repo: string, bottom: string): string =>
   `${repo.replace('/', '__')}__${bottom}`.replace(/[^a-zA-Z0-9_.-]/g, '-')
 
-/** Layer shape offered for a brand-new stack, before it has one of its own. */
-export const DEFAULT_LAYERS = ['db', 'be', 'fe']
-
 export const emptyRouting = (repo: string, trunk: string, bottom: string): Routing => {
   const now = new Date().toISOString()
   return {

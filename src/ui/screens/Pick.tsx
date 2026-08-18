@@ -1,6 +1,7 @@
 import { Box, Text, useApp, useInput } from 'ink'
 import type React from 'react'
 import { useMemo, useState } from 'react'
+import { statWidths } from '../../git/diffstat.js'
 import { filterAndSort, relativeTime, type SortMode, type StackRow } from '../../stacks/rows.js'
 import { emptyRouting, routingId } from '../../store/schema.js'
 import { readRouting, writeRouting } from '../../store/store.js'
@@ -29,6 +30,13 @@ export const Pick: React.FC<Props> = ({ repo, rows, onOpen, onBack, onChanged })
   )
 
   const selected = visible[Math.min(cursor, visible.length - 1)]
+
+  // Fixed widths across every visible row so the counts form clean columns.
+  const width = useMemo(() => statWidths(visible.map((row) => row.stat)), [visible])
+  const nameWidth = useMemo(
+    () => Math.max(1, ...visible.map((row) => row.bottom.length)),
+    [visible],
+  )
 
   const toggleArchived = async () => {
     if (!selected) return
@@ -91,11 +99,13 @@ export const Pick: React.FC<Props> = ({ repo, rows, onOpen, onBack, onChanged })
             <Box key={row.bottom} gap={1}>
               <Text>{active ? '›' : ' '}</Text>
               <Text bold={active} dimColor={!active}>
-                {row.bottom}
+                {row.bottom.padEnd(nameWidth)}
               </Text>
-              <Text dimColor>
-                {row.branches.length}L · {relativeTime(row.lastActivity)}
-              </Text>
+              <Text dimColor>{String(row.branches.length).padStart(2)}L</Text>
+              <Text dimColor>{String(row.stat.files).padStart(width.files)}f</Text>
+              <Text dimColor>+{String(row.stat.added).padStart(width.added)}</Text>
+              <Text dimColor>-{String(row.stat.removed).padStart(width.removed)}</Text>
+              <Text dimColor>{relativeTime(row.lastActivity).padStart(8)}</Text>
               {row.isCurrent ? <Text dimColor>current</Text> : null}
               {row.archived ? <Text dimColor>archived</Text> : null}
             </Box>
